@@ -75,6 +75,48 @@ function Ask-Claude($cfg, $system, $prompt) {
   return (($r.content | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join "`n").Trim()
 }
 
+# Không có khoá API: dùng Claude Code đã đăng nhập bằng tài khoản Claude hằng tháng
+$ClaudeExe = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+if (-not (Test-Path $ClaudeExe)) { $c = Get-Command claude -ErrorAction SilentlyContinue; if ($c) { $ClaudeExe = $c.Source } }
+$script:CliOk = $null; $script:CliLuc = [datetime]::MinValue
+function Test-ClaudeCli {
+  if (-not (Test-Path $ClaudeExe)) { return $false }
+  if ($script:CliOk -and ((Get-Date) - $script:CliLuc).TotalMinutes -lt 10) { return $true }
+  try {
+    $j = (& $ClaudeExe auth status 2>$null | Out-String) | ConvertFrom-Json
+    $script:CliOk = [bool]$j.loggedIn
+  } catch { $script:CliOk = $false }
+  $script:CliLuc = Get-Date
+  return $script:CliOk
+}
+function Ask-ClaudeCli($system, $prompt) {
+  $q = { param($s) '"' + ($s -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $ClaudeExe
+  $psi.Arguments = '-p --output-format text --no-session-persistence --restricted --strict-mcp-config --tools "" --system-prompt ' + (& $q $system)
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardInput = $true
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.StandardOutputEncoding = $Utf8
+  $psi.StandardErrorEncoding = $Utf8
+  $psi.CreateNoWindow = $true
+  $psi.WorkingDirectory = $env:TEMP
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $errTask = $p.StandardError.ReadToEndAsync()
+  $b = $Utf8.GetBytes($prompt)
+  $p.StandardInput.BaseStream.Write($b, 0, $b.Length)
+  $p.StandardInput.Close()
+  $out = $p.StandardOutput.ReadToEnd()
+  $p.WaitForExit()
+  if ($p.ExitCode -ne 0) {
+    $e = ($out + ' ' + $errTask.Result).Trim()
+    if ($e -match 'log ?in') { $script:CliOk = $false; throw 'Claude chưa đăng nhập. Chạy "claude auth login" rồi bấm Authorize.' }
+    throw "Claude lỗi: $e"
+  }
+  return $out.Trim()
+}
+
 function Ask-OpenAI($cfg, $system, $prompt) {
   $h = @{ 'Authorization' = "Bearer $($cfg.OPENAI_API_KEY)" }
   $b = @{
@@ -98,6 +140,7 @@ function Ask-Gemini($cfg, $system, $prompt) {
 function Get-Brains($cfg) {
   $o = [ordered]@{}
   if ($cfg.ANTHROPIC_API_KEY) { $o.claude = 'Claude' }
+  elseif (Test-ClaudeCli) { $o.claude = 'Claude (tài khoản)' }
   if ($cfg.OPENAI_API_KEY) { $o.openai = 'ChatGPT' }
   if ($cfg.GEMINI_API_KEY) { $o.gemini = 'Gemini' }
   return $o
@@ -114,7 +157,7 @@ function Ask-Brain($cfg, $aiText, $system, $prompt) {
   $order = @($want) + @('claude', 'openai', 'gemini' | Where-Object { $_ -ne $want })
   $use = $order | Where-Object { $brains.Contains($_) } | Select-Object -First 1
   $text = switch ($use) {
-    'claude' { Ask-Claude $cfg $system $prompt }
+    'claude' { if ($cfg.ANTHROPIC_API_KEY) { Ask-Claude $cfg $system $prompt } else { Ask-ClaudeCli $system $prompt } }
     'openai' { Ask-OpenAI $cfg $system $prompt }
     'gemini' { Ask-Gemini $cfg $system $prompt }
   }

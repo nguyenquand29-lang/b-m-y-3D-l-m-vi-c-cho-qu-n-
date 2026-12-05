@@ -1,5 +1,8 @@
 # Văn phòng AI 3D – hướng dẫn chạy AI thật
 
+## Cách nhanh nhất: dùng tài khoản Claude đang trả hằng tháng (không cần khoá)
+Cài Claude Code, mở PowerShell gõ `claude auth login`, bấm Authorize trên trình duyệt. Văn phòng tự dùng tài khoản đó, góc trên hiện "AI thật: Claude (tài khoản)". Khi đó không cần làm bước 1 và 2 bên dưới.
+
 ## 1. Lấy khoá AI (bạn tự làm, mỗi hãng 1 lần)
 Chỉ cần ít nhất 1 khoá. Có khoá Claude là chạy được cả văn phòng.
 
